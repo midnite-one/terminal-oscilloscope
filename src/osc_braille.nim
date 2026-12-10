@@ -16,6 +16,7 @@ type Config = object
   warmGlow: float
   coolGlow: float
   palette: string
+  streamUrl: string
 
 proc defaultConfig(): Config =
   Config(
@@ -40,16 +41,18 @@ Options:
       --hot:FLOAT      Hot glow, default: 0.7
       --warm:FLOAT     Warm glow, default: 0.4
       --cool:FLOAT     Cool glow, default: 0.15
+      --stream:URL     Decode audio from a stream with FFmpeg
   -h, --help           Show this help
 
-Example:
+Examples:
   ./osc_braille --palette:amber --decay:0.92 --beam:0.6 --bloom:0.12
+  ./osc_braille --stream rtsp://127.0.0.1:554/tdaudio
 """
 
 proc parseConfig(): Config =
   result = defaultConfig()
 
-  for kind, key, val in getopt():
+  for kind, key, val in getopt(longNoVal = @["help"]):
     case kind
     of cmdLongOption, cmdShortOption:
       case key
@@ -70,6 +73,9 @@ proc parseConfig(): Config =
         result.warmGlow = parseFloat(val)
       of "cool":
         result.coolGlow = parseFloat(val)
+      of "stream":
+        if val.len == 0: quit "--stream requires a URL"
+        result.streamUrl = val
       else:
         quit "Unknown option: " & key
     else:
@@ -95,6 +101,8 @@ proc audioThread(aud: ptr AudioCapture) {.thread.} =
       for i in 0..<frame.count:
         frame.samples[i] = [scope.samplesL[i], scope.samplesR[i]]
       audioChan.send(frame)
+    else:
+      sleep(1)
 
 # ── Input ────────────────────────────────────────────────────────────
 
@@ -213,7 +221,7 @@ proc main() =
   )
 
   var scope = initScope(w, h)
-  var aud = startAudio()
+  var aud = startAudio(cfg.streamUrl)
   var running = true
 
   audioChan.open()
@@ -281,6 +289,7 @@ proc main() =
       discard
 
   audioRunning = false
+  aud.requestStop()
   joinThread(aThread)
   audioChan.close()
 

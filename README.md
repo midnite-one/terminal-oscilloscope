@@ -75,6 +75,7 @@ Available options:
 | `--hot:FLOAT` | White-hot beam core threshold | `0.7` |
 | `--warm:FLOAT` | Bright phosphor threshold | `0.4` |
 | `--cool:FLOAT` | Dim persistence trail threshold | `0.15` |
+| `--stream URL` | Read and decode audio from a URL (e.g. RTSP) using FFmpeg | system audio |
 
 Show help:
 
@@ -96,7 +97,14 @@ Show help:
 
 ## Audio
 
-Captures system audio by opening the PulseAudio/PipeWire monitor of your default output sink directly via libavformat and libavdevice. Libraries are loaded at runtime with `dlopen` — no dev packages, no subprocess, no extra dependencies.
+By default, captures system audio from the PulseAudio/PipeWire monitor of your default output sink using runtime-loaded libav libraries. To visualize a stream instead, install FFmpeg and pass its URL:
+
+```bash
+./osc --stream rtsp://127.0.0.1:554/tdaudio
+./osc_braille --stream:rtsp://127.0.0.1:554/tdaudio
+```
+
+Stream audio is decoded and resampled to stereo 44.1 kHz PCM by the `ffmpeg` executable. RTSP inputs use TCP transport. The local system-audio mode does not require the FFmpeg executable.
 
 ## Credits
 
