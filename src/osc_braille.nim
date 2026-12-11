@@ -1,6 +1,7 @@
 ## Terminal oscilloscope — braille dot rendering (4× resolution).
 
-import os, strutils, parseopt
+import os, strutils, parseopt, math
+import std/monotimes
 import posix/termios as ptermios
 from posix import read
 import osc/canvas/[braille, term, effects]
@@ -19,12 +20,14 @@ type Config = object
   streamUrl: string
   inputId: string
   listInputs: bool
+  fps: int
 
 proc defaultConfig(): Config =
   Config(
     decay: 0.85,
     beam: 0.4,
     bloom: 0.08,
+    fps: 60,
     hotGlow: 0.7,
     warmGlow: 0.4,
     coolGlow: 0.15,
@@ -46,6 +49,7 @@ Options:
       --stream:URL     Decode audio from a stream with FFmpeg
       --list-inputs    List local audio inputs and exit
       --input ID       Use an input from --list-inputs
+      --fps N           Target frame rate, 1-240 (default: 60)
   -h, --help           Show this help
 
 Examples:
@@ -85,6 +89,11 @@ proc parseConfig(): Config =
         result.inputId = val
       of "list-inputs":
         result.listInputs = true
+      of "fps":
+        if val.len == 0: quit "--fps requires a value"
+        result.fps = parseInt(val)
+        if result.fps < 1 or result.fps > 240:
+          quit "--fps must be between 1 and 240"
       else:
         quit "Unknown option: " & key
     else:
@@ -260,7 +269,12 @@ proc main() =
   var aThread: Thread[ptr AudioCapture]
   createThread(aThread, audioThread, addr aud)
 
+  var previousFrameNs = getMonoTime().ticks()
   while running:
+    let frameStartNs = getMonoTime().ticks()
+    let elapsedNs = max(frameStartNs - previousFrameNs, 1'i64)
+    previousFrameNs = frameStartNs
+
     let nw = termWidth()
     let nh = termHeight()
 
@@ -280,8 +294,9 @@ proc main() =
         scope.samplesR[i] = got.msg.samples[i][1]
       scope.updateSpectrum()
 
-    scope.decaySpectrum(0.96)
-    c.decayPixels(cfg.decay)
+    let decayExponent = elapsedNs.float * 60.0 / 1_000_000_000.0
+    scope.decaySpectrum(pow(0.96, decayExponent))
+    c.decayPixels(pow(cfg.decay, decayExponent))
     c.renderTrace(scope, cfg)
 
     let modeName =
@@ -304,7 +319,13 @@ proc main() =
       (w - help.len - 1, h - 1, tDim, help)
     ])
 
-    sleep(16)
+    let targetFrameNs = 1_000_000_000'i64 div cfg.fps.int64
+    let renderTimeNs = getMonoTime().ticks() - frameStartNs
+    let remainingNs = targetFrameNs - renderTimeNs
+    if remainingNs > 0:
+      let waitMs = (remainingNs + 500_000) div 1_000_000
+      if waitMs > 0:
+        sleep(waitMs.int)
 
     case readKey()
     of 'q', '\x1b':

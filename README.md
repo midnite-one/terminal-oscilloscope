@@ -61,6 +61,7 @@ Runtime options can be passed via CLI flags:
 
 ```bash
 ./osc --palette:amber --decay:0.92 --beam:0.6 --bloom:0.12
+./osc --fps:120
 ./osc_braille --palette:green --hot:0.8 --warm:0.45 --cool:0.12
 ```
 
@@ -75,9 +76,12 @@ Available options:
 | `--hot:FLOAT` | White-hot beam core threshold | `0.7` |
 | `--warm:FLOAT` | Bright phosphor threshold | `0.4` |
 | `--cool:FLOAT` | Dim persistence trail threshold | `0.15` |
+| `--fps N` | Target render frame rate (1–240) | `60` |
 | `--stream URL` | Read and decode audio from a URL (e.g. RTSP) using FFmpeg | system audio |
 | `--list-inputs` | List local audio inputs and exit | |
 | `--input ID` | Select a local input from `--list-inputs` | platform default |
+
+`--fps` sets a target render rate; terminal throughput may limit the achieved rate. Spectrum analysis updates when new audio samples arrive, so increasing render FPS smooths display motion but does not increase the source's audio-sample rate.
 
 Show help:
 
