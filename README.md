@@ -1,4 +1,4 @@
-# terminal-oscilloscope
+# Terminal Oscilloscope
 
 A terminal-based oscilloscope with CRT phosphor physics, written in Nim. Zero dependencies — 200KB binary, just libc.
 
