@@ -4,11 +4,11 @@ A terminal-based oscilloscope with CRT phosphor physics, written in Nim. Zero de
 
 ## Braille renderer (amber palette)
 
-![braille demo](braille_demo.gif)
+![braille demo](.assets/images/braille_demo.gif)
 
 ## Half-block renderer
 
-![demo](demo.gif)
+![demo](.assets/images/demo.gif)
 
 ## Features
 
