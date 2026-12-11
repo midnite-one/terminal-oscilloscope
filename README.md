@@ -10,6 +10,10 @@ A terminal-based oscilloscope with CRT phosphor physics, written in Nim. Zero de
 
 ![demo](.assets/images/demo.gif)
 
+## Spectrometer mode (Braille)
+
+![demo](.assets/images/braille_spectrum_demo.gif)
+
 ## Features
 
 - **CRT boot/shutdown animations** — phosphor ramp, beam sweep, vertical collapse, dot fade
