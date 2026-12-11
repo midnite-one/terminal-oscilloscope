@@ -13,7 +13,7 @@ A terminal-based oscilloscope with CRT phosphor physics, written in Nim. Zero de
 ## Features
 
 - **CRT boot/shutdown animations** — phosphor ramp, beam sweep, vertical collapse, dot fade
-- **Y-T and X-Y modes** — time-domain waveform or Lissajous figures
+- **Y-T, X-Y, and spectrum modes** — waveform, Lissajous figures, or smoothed logarithmic FFT bars
 - **Phosphor persistence** — beam bloom, decay trails, intensity-based shading
 - **Two renderers** — half-block (`▀▄█`) or braille dots for 4× resolution
 - **Live audio capture** — direct libav bindings via dlopen, zero install
@@ -50,7 +50,7 @@ sudo ln -s $(pwd)/osc /usr/local/bin/osc
 
 | Key | Action |
 |-----|--------|
-| `m` | Toggle Y-T / X-Y mode |
+| `m` | Cycle Y-T / X-Y / FFT spectrum modes |
 | `+` / `-` | Increase / decrease gain (amplitude) |
 | `]` / `[` | Zoom in / out time axis |
 | `q` | Quit (with CRT shutdown effect) |
@@ -76,6 +76,8 @@ Available options:
 | `--warm:FLOAT` | Bright phosphor threshold | `0.4` |
 | `--cool:FLOAT` | Dim persistence trail threshold | `0.15` |
 | `--stream URL` | Read and decode audio from a URL (e.g. RTSP) using FFmpeg | system audio |
+| `--list-inputs` | List local audio inputs and exit | |
+| `--input ID` | Select a local input from `--list-inputs` | platform default |
 
 Show help:
 
@@ -97,14 +99,23 @@ Show help:
 
 ## Audio
 
-By default, captures system audio from the PulseAudio/PipeWire monitor of your default output sink using runtime-loaded libav libraries. To visualize a stream instead, install FFmpeg and pass its URL:
+List local inputs, then select one by its ID:
+
+```bash
+./osc --list-inputs
+./osc --input ID_FROM_LIST
+```
+
+On macOS, inputs are enumerated and captured through FFmpeg's AVFoundation backend (IDs are device indexes; without `--input`, device 0 is used). On Linux, PulseAudio/PipeWire sources are listed with `pactl`; if unavailable, ALSA capture devices are listed with `arecord`. Linux IDs include a `pulse:` or `alsa:` prefix. Selected-device capture requires the `ffmpeg` executable on both platforms. macOS may ask for microphone permission when capture starts.
+
+To visualize a URL stream instead, install FFmpeg and pass its URL:
 
 ```bash
 ./osc --stream rtsp://127.0.0.1:554/tdaudio
 ./osc_braille --stream:rtsp://127.0.0.1:554/tdaudio
 ```
 
-Stream audio is decoded and resampled to stereo 44.1 kHz PCM by the `ffmpeg` executable. RTSP inputs use TCP transport. The local system-audio mode does not require the FFmpeg executable.
+Stream audio is decoded and resampled to stereo 44.1 kHz PCM by `ffmpeg`. RTSP inputs use TCP transport. Without `--input` or `--stream`, Linux retains the existing default system-output monitor capture; macOS captures AVFoundation input 0.
 
 ## Credits
 

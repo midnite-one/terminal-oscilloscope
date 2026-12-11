@@ -17,6 +17,8 @@ type Config = object
   coolGlow: float
   palette: string
   streamUrl: string
+  inputId: string
+  listInputs: bool
 
 proc defaultConfig(): Config =
   Config(
@@ -42,6 +44,8 @@ Options:
       --warm:FLOAT     Warm glow, default: 0.4
       --cool:FLOAT     Cool glow, default: 0.15
       --stream:URL     Decode audio from a stream with FFmpeg
+      --list-inputs    List local audio inputs and exit
+      --input ID       Use an input from --list-inputs
   -h, --help           Show this help
 
 Examples:
@@ -52,7 +56,7 @@ Examples:
 proc parseConfig(): Config =
   result = defaultConfig()
 
-  for kind, key, val in getopt(longNoVal = @["help"]):
+  for kind, key, val in getopt(longNoVal = @["help", "list-inputs"]):
     case kind
     of cmdLongOption, cmdShortOption:
       case key
@@ -76,10 +80,18 @@ proc parseConfig(): Config =
       of "stream":
         if val.len == 0: quit "--stream requires a URL"
         result.streamUrl = val
+      of "input":
+        if val.len == 0: quit "--input requires an ID; see --list-inputs"
+        result.inputId = val
+      of "list-inputs":
+        result.listInputs = true
       else:
         quit "Unknown option: " & key
     else:
       discard
+
+  if result.streamUrl.len > 0 and result.inputId.len > 0:
+    quit "--stream and --input cannot be used together"
 
 # ── Audio thread ─────────────────────────────────────────────────────
 
@@ -146,8 +158,20 @@ proc plotLine(
       cfg
     )
 
+proc renderSpectrum(c: var BrailleCanvas, scope: Scope, cfg: Config) =
+  for band in 0..<SpectrumBandCount:
+    let x0 = band * c.pixW div SpectrumBandCount
+    let x1 = (band + 1) * c.pixW div SpectrumBandCount
+    let barHeight = int(scope.spectrumLevels[band] * (c.pixH - 1).float)
+    if barHeight <= 0: continue
+    let inset = if x1 - x0 >= 3: 1 else: 0
+
+    for x in (x0 + inset)..<x1:
+      for y in (c.pixH - barHeight)..<c.pixH:
+        c.addPixel(x, y, cfg.beam)
+
 proc renderTrace(c: var BrailleCanvas, scope: Scope, cfg: Config) =
-  if scope.sampleCount < 2:
+  if scope.sampleCount < 2 and scope.mode != ModeSpectrum:
     return
 
   let w = c.pixW
@@ -193,10 +217,16 @@ proc renderTrace(c: var BrailleCanvas, scope: Scope, cfg: Config) =
       px = x
       py = y
 
+  of ModeSpectrum:
+    c.renderSpectrum(scope, cfg)
+
 # ── Main ─────────────────────────────────────────────────────────────
 
 proc main() =
   let cfg = parseConfig()
+  if cfg.listInputs:
+    printAudioInputs()
+    quit 0
 
   initTerm()
   setRawMode()
@@ -221,7 +251,7 @@ proc main() =
   )
 
   var scope = initScope(w, h)
-  var aud = startAudio(cfg.streamUrl)
+  var aud = startAudio(cfg.streamUrl, cfg.inputId)
   var running = true
 
   audioChan.open()
@@ -248,13 +278,21 @@ proc main() =
       for i in 0..<got.msg.count:
         scope.samplesL[i] = got.msg.samples[i][0]
         scope.samplesR[i] = got.msg.samples[i][1]
+      scope.updateSpectrum()
 
+    scope.decaySpectrum(0.96)
     c.decayPixels(cfg.decay)
     c.renderTrace(scope, cfg)
 
+    let modeName =
+      case scope.mode
+      of ModeYT: "Y-T"
+      of ModeXY: "X-Y"
+      of ModeSpectrum: "FFT"
+
     let hud =
       " " &
-      (if scope.mode == ModeYT: "Y-T" else: "X-Y") &
+      modeName &
       " G:" &
       scope.gain.formatFloat(ffDecimal, 1) &
       " "
@@ -273,10 +311,10 @@ proc main() =
       running = false
     of 'm':
       scope.mode =
-        if scope.mode == ModeYT:
-          ModeXY
-        else:
-          ModeYT
+        case scope.mode
+        of ModeYT: ModeXY
+        of ModeXY: ModeSpectrum
+        of ModeSpectrum: ModeYT
     of '+', '=':
       scope.gain = min(scope.gain * 1.3, 20.0)
     of '-':

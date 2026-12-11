@@ -114,6 +114,100 @@ proc findMonitorSource(): string =
   except: discard
   ""
 
+# ── Device discovery ──────────────────────────────────────────────────
+
+type AudioInput* = object
+  id*: string
+  name*: string
+
+when defined(macosx):
+  proc listAvfoundationInputs(): seq[AudioInput] =
+    try:
+      let output = execProcess(
+        "ffmpeg",
+        args = ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+        options = {poUsePath, poStdErrToStdOut}
+      )
+      var inAudioDevices = false
+      for line in output.splitLines():
+        if "AVFoundation audio devices:" in line:
+          inAudioDevices = true
+        elif "AVFoundation video devices:" in line:
+          inAudioDevices = false
+        elif inAudioDevices:
+          let marker = line.rfind("] [")
+          if marker < 0: continue
+          let open = marker + 2
+          let close = line.find("]", open + 1)
+          if close < 0: continue
+          try:
+            let id = parseInt(line[open + 1..<close])
+            result.add(AudioInput(
+              id: $id,
+              name: line[close + 1..^1].strip()
+            ))
+          except ValueError:
+            discard
+    except OSError as err:
+      stderr.writeLine("Could not list AVFoundation inputs: " & err.msg)
+
+elif defined(linux):
+  proc listPulseInputs(): seq[AudioInput] =
+    try:
+      let output = execProcess(
+        "pactl",
+        args = ["list", "sources"],
+        options = {poUsePath, poStdErrToStdOut}
+      )
+      var id = ""
+      var name = ""
+      for line in output.splitLines():
+        let field = line.strip()
+        if field.startsWith("Name: "):
+          if id.len > 0:
+            result.add(AudioInput(id: "pulse:" & id, name: name))
+          id = field[6..^1].strip()
+          name = id
+        elif field.startsWith("Description: ") and id.len > 0:
+          name = field[13..^1].strip()
+      if id.len > 0:
+        result.add(AudioInput(id: "pulse:" & id, name: name))
+    except OSError:
+      discard
+
+  proc listAlsaInputs(): seq[AudioInput] =
+    try:
+      let output = execProcess(
+        "arecord",
+        args = ["-L"],
+        options = {poUsePath, poStdErrToStdOut}
+      )
+      for line in output.splitLines():
+        if line.len == 0 or line[0] in {' ', '\t'}: continue
+        let id = line.strip()
+        if id.len > 0 and id != "null":
+          result.add(AudioInput(id: "alsa:" & id, name: id))
+    except OSError:
+      discard
+
+proc listAudioInputs*(): seq[AudioInput] =
+  when defined(macosx):
+    result = listAvfoundationInputs()
+  elif defined(linux):
+    result = listPulseInputs()
+    if result.len == 0:
+      result = listAlsaInputs()
+
+proc printAudioInputs*() =
+  let inputs = listAudioInputs()
+  if inputs.len == 0:
+    echo "No audio inputs found. Check FFmpeg and your audio system."
+    return
+
+  echo "Available audio inputs (select with --input ID):"
+  for input in inputs:
+    echo "  " & input.id & "  " & input.name
+
 # ── Audio capture ────────────────────────────────────────────────────
 
 type
@@ -123,19 +217,22 @@ type
     streamIdx: cint
     streamProcess: Process
     streamFd: cint
-    isStream: bool
+    usesProcess: bool
     live*: bool
 
-proc startStream(url: string): AudioCapture =
-  var args = @[
-    "-nostdin", "-loglevel", "quiet"
-  ]
-  let lowerUrl = url.toLowerAscii()
-  if lowerUrl.startsWith("rtsp://") or lowerUrl.startsWith("rtsps://"):
-    args.add("-rtsp_transport")
-    args.add("tcp")
-  args.add("-i")
-  args.add(url)
+proc startFfmpegCapture(args: seq[string]): AudioCapture =
+  try:
+    let process = startProcess("ffmpeg", args = args, options = {poUsePath})
+    result = AudioCapture(
+      streamProcess: process,
+      streamFd: process.outputHandle().cint,
+      usesProcess: true,
+      live: true
+    )
+  except OSError as err:
+    stderr.writeLine("Could not start FFmpeg: " & err.msg)
+
+proc appendPcmOutput(args: var seq[string]) =
   args.add("-vn")
   args.add("-ac")
   args.add("2")
@@ -147,51 +244,82 @@ proc startStream(url: string): AudioCapture =
   args.add("s16le")
   args.add("pipe:1")
 
-  let process = startProcess("ffmpeg", args = args, options = {poUsePath})
-  AudioCapture(
-    streamProcess: process,
-    streamFd: process.outputHandle().cint,
-    isStream: true,
-    live: true
-  )
+proc startStream(url: string): AudioCapture =
+  var args = @["-nostdin", "-loglevel", "quiet"]
+  let lowerUrl = url.toLowerAscii()
+  if lowerUrl.startsWith("rtsp://") or lowerUrl.startsWith("rtsps://"):
+    args.add("-rtsp_transport")
+    args.add("tcp")
+  args.add("-i")
+  args.add(url)
+  args.appendPcmOutput()
+  startFfmpegCapture(args)
 
-proc startAudio*(streamUrl: string = ""): AudioCapture =
+proc startDeviceInput(inputId: string): AudioCapture =
+  when defined(macosx):
+    let device = if inputId.len == 0: "0" else: inputId
+    var args = @["-nostdin", "-loglevel", "quiet", "-f", "avfoundation"]
+    args.add("-i")
+    args.add(":" & device)
+    args.appendPcmOutput()
+    startFfmpegCapture(args)
+  elif defined(linux):
+    var format = "pulse"
+    var device = inputId
+    if device.startsWith("pulse:"):
+      device = device[6..^1]
+    elif device.startsWith("alsa:"):
+      format = "alsa"
+      device = device[5..^1]
+    var args = @["-nostdin", "-loglevel", "quiet", "-f", format]
+    args.add("-i")
+    args.add(device)
+    args.appendPcmOutput()
+    startFfmpegCapture(args)
+  else:
+    stderr.writeLine("Audio input selection is supported on macOS and Linux.")
+
+proc startAudio*(streamUrl: string = "", inputId: string = ""): AudioCapture =
   if streamUrl.len > 0:
-    try:
-      return startStream(streamUrl)
-    except OSError as err:
-      stderr.writeLine("Could not start FFmpeg: " & err.msg)
+    return startStream(streamUrl)
+
+  when defined(macosx):
+    return startDeviceInput(if inputId.len == 0: "0" else: inputId)
+  elif defined(linux):
+    if inputId.len > 0:
+      return startDeviceInput(inputId)
+
+    let monitor = findMonitorSource()
+    if monitor.len == 0: return
+
+    if not loadAvLibraries(): return
+    avdevice_register_all()
+
+    let fmt = av_find_input_format("pulse")
+    if fmt == nil: return
+
+    var ctx: ptr AVFormatContext = nil
+    if avformat_open_input(addr ctx, monitor.cstring, fmt, nil) < 0: return
+    if avformat_find_stream_info(ctx, nil) < 0:
+      avformat_close_input(addr ctx)
       return
 
-  let monitor = findMonitorSource()
-  if monitor.len == 0: return
+    let idx = av_find_best_stream(ctx, AVMEDIA_TYPE_AUDIO, -1, -1, nil, 0)
+    if idx < 0:
+      avformat_close_input(addr ctx)
+      return
 
-  if not loadAvLibraries(): return
-  avdevice_register_all()
+    let pkt = av_packet_alloc()
+    if pkt == nil:
+      avformat_close_input(addr ctx)
+      return
 
-  let fmt = av_find_input_format("pulse")
-  if fmt == nil: return
-
-  var ctx: ptr AVFormatContext = nil
-  if avformat_open_input(addr ctx, monitor.cstring, fmt, nil) < 0: return
-  if avformat_find_stream_info(ctx, nil) < 0:
-    avformat_close_input(addr ctx)
-    return
-
-  let idx = av_find_best_stream(ctx, AVMEDIA_TYPE_AUDIO, -1, -1, nil, 0)
-  if idx < 0:
-    avformat_close_input(addr ctx)
-    return
-
-  let pkt = av_packet_alloc()
-  if pkt == nil:
-    avformat_close_input(addr ctx)
-    return
-
-  AudioCapture(fmtCtx: ctx, packet: pkt, streamIdx: idx, live: true)
+    result = AudioCapture(fmtCtx: ctx, packet: pkt, streamIdx: idx, live: true)
+  elif inputId.len > 0:
+    stderr.writeLine("Audio input selection is supported on macOS and Linux.")
 
 proc requestStop*(cap: var AudioCapture) =
-  if cap.isStream and cap.streamProcess != nil:
+  if cap.usesProcess and cap.streamProcess != nil:
     try:
       if cap.streamProcess.running():
         cap.streamProcess.terminate()
@@ -199,7 +327,7 @@ proc requestStop*(cap: var AudioCapture) =
       discard
 
 proc stop*(cap: var AudioCapture) =
-  if cap.isStream:
+  if cap.usesProcess:
     if cap.streamProcess != nil:
       cap.streamProcess.close()
       cap.streamProcess = nil
@@ -216,7 +344,7 @@ proc readSamples*(cap: var AudioCapture, scope: var Scope) =
 
   const frameSize = 4  # 2ch × 16-bit
 
-  if cap.isStream:
+  if cap.usesProcess:
     var pcm: array[1024 * frameSize, uint8]
     var bytesRead = 0
     while bytesRead < pcm.len:
