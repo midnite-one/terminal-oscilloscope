@@ -121,6 +121,17 @@ To visualize a URL stream instead, install FFmpeg and pass its URL:
 
 Stream audio is decoded and resampled to stereo 44.1 kHz PCM by `ffmpeg`. RTSP inputs use TCP transport. Without `--input` or `--stream`, Linux retains the existing default system-output monitor capture; macOS captures AVFoundation input 0.
 
+## Pro-Tip: Fullscreen Terminal
+
+My incentive was to run this on a [uConsole](https://www.clockworkpi.com/home-uconsole) during a (v)DJ set. Not because it's particularily useful, but because it looks great! 😍
+
+To make this work, I use the following command for a [GNOME Terminal](https://github.com/GNOME/gnome-terminal):
+```bash
+gnome-terminal --full-screen --hide-menubar -- bash -lc \
+  'cd /path/to/terminal-oscilloscope && exec ./osc --fps:60'
+```
+
 ## Credits
 
-CRT turn-on/off animations inspired by [AetherTune](https://github.com/nevermore23274/AetherTune).
+- A fork of [rolandnsharp/terminal-oscilloscope](https://github.com/rolandnsharp/terminal-oscilloscope) ([LICENSE](LICENSE))
+- CRT turn-on/off animations inspired by [AetherTune](https://github.com/nevermore23274/AetherTune).
